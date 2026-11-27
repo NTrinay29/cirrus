@@ -293,6 +293,8 @@ function remoteWizard() {
   const box = h("div", { class: "stack" });
   let timer = null;
   let started = false;
+  let waitingSince = 0;
+  let autoOpened = false;
 
   const draw = st => {
     const r = st.remote || {};
@@ -311,6 +313,11 @@ function remoteWizard() {
       kids.push(h("div", { class: "notice" }, "Couldn't start remote access: " + r.error),
         h("div", { class: "row end" }, h("button", { class: "btn", onclick: start }, "Try again")));
     } else if (r.state === "NeedsLogin" && r.authURL) {
+      // In the Android app, open the sign-in page in the browser by itself.
+      if (!autoOpened && S.info && S.info.platform === "android") {
+        autoOpened = true;
+        setTimeout(() => { location.href = r.authURL; }, 400);
+      }
       kids.push(
         h("p", { class: "lead" }, "Sign in to Tailscale to link this device to your account. If you don't have an account, one is created for free when you sign in."),
         h("div", { class: "row" }, h("a", { class: "btn primary lg", href: r.authURL, target: "_blank", rel: "noopener" }, icon("external"), "Sign in to Tailscale")),
@@ -318,8 +325,17 @@ function remoteWizard() {
     } else if (r.state === "NeedsMachineAuth") {
       kids.push(h("div", { class: "notice" }, "Your Tailscale admin needs to approve this device in the admin console."));
     } else if (r.state !== "Running") {
+      if (!waitingSince) waitingSince = Date.now();
       kids.push(h("p", { class: "muted row" }, h("span", { class: "spinner sm" }), "Connecting…"));
+      if (Date.now() - waitingSince > 20000) {
+        kids.push(
+          h("p", { class: "muted small" }, "This is taking longer than usual. State: " + (r.state || "starting")),
+          h("div", { class: "row" }, h("button", { class: "btn", onclick: restart }, "Try again")),
+          h("details", null, h("summary", { class: "muted small" }, "Show details"),
+            h("pre", { class: "mono small", style: "white-space:pre-wrap;max-height:240px;overflow:auto" }, (r.log || []).join("\n") || "(no messages yet)")));
+      }
     } else {
+      waitingSince = 0;
       kids.push(h("p", { class: "lead" }, h("span", { class: "pill ok" }, h("span", { class: "dot" }), "Connected"), " ", r.account ? "as " + r.account : ""));
       if (r.publicURL) {
         kids.push(h("p", null, h("b", null, "Your link: "), "open this on any phone or computer, anywhere:"), linkBox(r.publicURL, true));
@@ -343,6 +359,14 @@ function remoteWizard() {
     started = true;
     try {
       await api("POST", "/api/remote/public", { enabled: true });
+      await api("POST", "/api/remote", { enabled: true });
+    } catch (e) { toast(e.message, true); }
+    poll();
+  }
+  async function restart() {
+    waitingSince = Date.now();
+    try {
+      await api("POST", "/api/remote", { enabled: false });
       await api("POST", "/api/remote", { enabled: true });
     } catch (e) { toast(e.message, true); }
     poll();

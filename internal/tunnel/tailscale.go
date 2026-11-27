@@ -5,6 +5,7 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +14,11 @@ import (
 	"sync"
 	"time"
 
+	// Makes the embedded node work when the binary runs as a plain
+	// executable inside an Android app (no Java interface getter needed):
+	// interface discovery, DNS without /etc/resolv.conf, and Android's
+	// system CA roots. Inert on other platforms.
+	_ "tailscale.com/feature/androidbin"
 	"tailscale.com/tsnet"
 )
 
@@ -32,6 +38,33 @@ type Manager struct {
 	public   bool
 	status   Status
 	fatalErr string
+
+	loginTried time.Time // last StartLoginInteractive attempt
+
+	logMu sync.Mutex // separate from mu: tsnet logs while Start holds mu
+	logs  []string
+}
+
+const maxLogLines = 60
+
+// record keeps the latest backend log lines for the diagnostics panel.
+func (m *Manager) record(format string, args ...any) {
+	line := time.Now().Format("15:04:05 ") + fmt.Sprintf(format, args...)
+	if len(line) > 300 {
+		line = line[:300]
+	}
+	m.logMu.Lock()
+	m.logs = append(m.logs, line)
+	if len(m.logs) > maxLogLines {
+		m.logs = m.logs[len(m.logs)-maxLogLines:]
+	}
+	m.logMu.Unlock()
+}
+
+func (m *Manager) logTail() []string {
+	m.logMu.Lock()
+	defer m.logMu.Unlock()
+	return append([]string(nil), m.logs...)
 }
 
 // New prepares (but does not start) a manager.
@@ -67,12 +100,18 @@ func (m *Manager) Start() error {
 	srv := &tsnet.Server{
 		Dir:      m.stateDir(),
 		Hostname: m.hostname,
-		// Backend logs are very chatty; keep only user-facing ones.
-		Logf:     func(string, ...any) {},
-		UserLogf: m.logf,
+		// Backend logs are chatty: keep them in a small in-memory ring
+		// for the diagnostics panel instead of the log file.
+		Logf: m.record,
+		UserLogf: func(f string, a ...any) {
+			m.record(f, a...)
+			m.logf(f, a...)
+		},
 	}
+	m.record("starting embedded Tailscale node %q", m.hostname)
 	if err := srv.Start(); err != nil {
 		m.fatalErr = err.Error()
+		m.record("start failed: %v", err)
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -150,6 +189,7 @@ func (m *Manager) Status() Status {
 	if s.State == "" && s.Running {
 		s.State = "Starting"
 	}
+	s.Log = m.logTail()
 	return s
 }
 
@@ -176,13 +216,37 @@ func (m *Manager) tick(ctx context.Context, srv *tsnet.Server) {
 	st, err := lc.StatusWithoutPeers(cctx)
 	cancel()
 	if err != nil {
+		m.record("status: %v", err)
 		return
+	}
+
+	// A node with no saved login sits in NeedsLogin without a sign-in
+	// link until someone asks for one. Ask (and re-ask every 20s if the
+	// link is still missing), so the UI always gets a link to show.
+	if st.BackendState == "NeedsLogin" && st.AuthURL == "" {
+		m.mu.Lock()
+		due := m.srv == srv && time.Since(m.loginTried) > 20*time.Second
+		if due {
+			m.loginTried = time.Now()
+		}
+		m.mu.Unlock()
+		if due {
+			m.record("requesting a sign-in link")
+			lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
+			if lerr := lc.StartLoginInteractive(lctx); lerr != nil {
+				m.record("sign-in request failed: %v", lerr)
+			}
+			lcancel()
+		}
 	}
 
 	m.mu.Lock()
 	if m.srv != srv { // stopped or restarted meanwhile
 		m.mu.Unlock()
 		return
+	}
+	if m.status.State != st.BackendState {
+		m.record("state: %s", st.BackendState)
 	}
 	m.status.State = st.BackendState
 	m.status.AuthURL = st.AuthURL

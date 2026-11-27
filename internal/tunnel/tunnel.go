@@ -37,6 +37,9 @@ type Status struct {
 	EnableURL string `json:"enableURL,omitempty"`
 	// Error is a fatal start-up error, if any.
 	Error string `json:"error,omitempty"`
+	// Log holds the most recent connection log lines, so a stuck
+	// connection can be diagnosed from the UI without a debugger.
+	Log []string `json:"log,omitempty"`
 }
 
 // SanitizeHostname turns a friendly device name into a DNS-safe label.
