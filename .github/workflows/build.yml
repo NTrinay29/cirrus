@@ -1,0 +1,108 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # to attach files to releases on tags
+
+env:
+  TAILSCALE_VERSION: v1.106.1
+  GOTOOLCHAIN: auto
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Vet and test (without Tailscale)
+        run: |
+          go vet -tags notailscale ./...
+          go test -tags notailscale ./...
+      - name: Build all platforms
+        run: scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: dist/
+
+  macos:
+    # Ad-hoc sign the app bundles so macOS opens them after "Open Anyway".
+    needs: binaries
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+      - name: Sign and zip
+        run: |
+          for arch in arm64 amd64; do
+            app="dist/mac-$arch/Cirrus.app"
+            chmod +x "$app/Contents/MacOS/Cirrus"
+            codesign --force --deep --sign - "$app"
+            rm -f "dist/Cirrus-macOS-$arch.zip"
+            (cd "dist/mac-$arch" && ditto -c -k --keepParent Cirrus.app "../Cirrus-macOS-$arch.zip")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/Cirrus-macOS-*.zip
+
+  android:
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+      - name: Build APK
+        run: |
+          chmod +x dist/android-libs/*/libcirrus.so
+          scripts/build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/Cirrus-android.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [binaries, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Collect files
+        run: |
+          mkdir out
+          cp art/binaries/cirrus-windows-amd64.exe out/Cirrus-Windows-x64.exe
+          cp art/binaries/cirrus-windows-arm64.exe out/Cirrus-Windows-ARM64.exe
+          cp art/macos/Cirrus-macOS-arm64.zip out/Cirrus-macOS-AppleSilicon.zip
+          cp art/macos/Cirrus-macOS-amd64.zip out/Cirrus-macOS-Intel.zip
+          cp art/binaries/cirrus-linux-amd64 out/cirrus-linux-x64
+          cp art/binaries/cirrus-linux-arm64 out/cirrus-linux-arm64
+          cp art/android/Cirrus-android.apk out/Cirrus-Android.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

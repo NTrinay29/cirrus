@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Shared file · Cirrus</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+  .share { max-width: 720px; }
+  .preview { margin: 16px 0; border-radius: 12px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; }
+  .preview img, .preview video { max-width: 100%; max-height: 70vh; display: block; }
+  .preview audio { width: 100%; margin: 20px; }
+  .preview iframe { width: 100%; height: 70vh; border: 0; background: #fff; }
+  .fname { font-size: 20px; font-weight: 700; margin: 18px 0 2px; word-break: break-word; }
+</style>
+</head>
+<body>
+<div class="center"><div class="card share" id="card"><div class="spinner" style="margin:auto"></div></div></div>
+<script>
+(async () => {
+  const card = document.getElementById("card");
+  const token = location.pathname.split("/")[2];
+  const base = "/s/" + encodeURIComponent(token);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const size = n => { const u = ["B","KB","MB","GB","TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i]; };
+  const brand = '<div class="brand"><img src="/favicon.svg" alt="">Cirrus</div>';
+  let info;
+  try {
+    const r = await fetch(base + "/info");
+    info = await r.json();
+    if (!r.ok) throw new Error(info.error || "Not found");
+  } catch (e) {
+    card.innerHTML = brand + '<h1 style="font-size:20px;margin:18px 0 6px">Link unavailable</h1><p class="muted">' + esc(e.message) + "</p>";
+    return;
+  }
+  document.title = info.name + " · Cirrus";
+  const file = base + "/file";
+  const m = info.mime || "";
+  let preview = "";
+  if (!info.isDir) {
+    if (m.startsWith("image/")) preview = '<img src="' + file + '" alt="">';
+    else if (m.startsWith("video/")) preview = '<video src="' + file + '" controls playsinline></video>';
+    else if (m.startsWith("audio/")) preview = '<audio src="' + file + '" controls></audio>';
+    else if (m === "application/pdf") preview = '<iframe src="' + file + '" title="PDF"></iframe>';
+  }
+  const meta = info.isDir ? "Folder · " + info.files + " file" + (info.files === 1 ? "" : "s") + " · " + size(info.size) : size(info.size);
+  const exp = info.expiresAt && !info.expiresAt.startsWith("0001") ? " · link expires " + new Date(info.expiresAt).toLocaleDateString() : "";
+  const dl = info.isDir ? base + "/zip" : file + "?dl=1";
+  card.innerHTML = brand +
+    '<div class="fname">' + esc(info.name) + "</div>" +
+    '<div class="muted">' + esc(meta + exp) + " · shared from " + esc(info.device) + "</div>" +
+    (preview ? '<div class="preview">' + preview + "</div>" : '<div style="height:18px"></div>') +
+    '<a class="btn primary lg" href="' + dl + '" style="width:100%;justify-content:center">' +
+    (info.isDir ? "Download as zip" : "Download") + "</a>";
+})();
+</script>
+</body>
+</html>
