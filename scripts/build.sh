@@ -46,10 +46,23 @@ done
 build linux amd64 cirrus-linux-amd64
 build linux arm64 cirrus-linux-arm64
 
-# Android: plain Linux binaries, bundled into the APK as libcirrus.so
+# Android: standalone executables, bundled into the APK as libcirrus.so.
+# With Tailscale they must be real GOOS=android builds (cgo + the NDK) so
+# the embedded node can find the network and DNS inside an Android app.
 mkdir -p dist/android-libs/{arm64-v8a,armeabi-v7a,x86_64}
-build linux arm64 android-libs/arm64-v8a/libcirrus.so
-build linux arm   android-libs/armeabi-v7a/libcirrus.so GOARM=7
-build linux amd64 android-libs/x86_64/libcirrus.so
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+NDKBIN="${NDK:+$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin}"
+API=24
+if [[ "${NOTAILSCALE:-}" != "1" && -n "$NDKBIN" && -x "$NDKBIN/aarch64-linux-android${API}-clang" ]]; then
+  build android arm64 android-libs/arm64-v8a/libcirrus.so CGO_ENABLED=1 CC="$NDKBIN/aarch64-linux-android${API}-clang"
+  build android arm   android-libs/armeabi-v7a/libcirrus.so GOARM=7 CGO_ENABLED=1 CC="$NDKBIN/armv7a-linux-androideabi${API}-clang"
+  build android amd64 android-libs/x86_64/libcirrus.so CGO_ENABLED=1 CC="$NDKBIN/x86_64-linux-android${API}-clang"
+else
+  echo "! Android NDK not found (or NOTAILSCALE=1): building plain Linux binaries for Android."
+  echo "! These cannot reach Tailscale from inside an Android app."
+  build linux arm64 android-libs/arm64-v8a/libcirrus.so
+  build linux arm   android-libs/armeabi-v7a/libcirrus.so GOARM=7
+  build linux amd64 android-libs/x86_64/libcirrus.so
+fi
 
 echo "Done. Build the APK with: scripts/build-android.sh"
