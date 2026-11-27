@@ -388,21 +388,29 @@ function linkBox(url, primary) {
 
 // ---------- login ----------
 function renderLogin() {
-  const pw = h("input", { class: "input", type: "password", autocomplete: "current-password", autofocus: true });
+  // A real <form> with a (hidden) username field is the shape browsers'
+  // password managers expect; without it some desktop browsers misbehave.
+  const user = h("input", { type: "text", name: "username", autocomplete: "username", tabindex: "-1", "aria-hidden": "true",
+    value: S.info.deviceName || "cirrus", style: "position:absolute;left:-9999px;width:1px;height:1px;opacity:0" });
+  const pw = h("input", { class: "input", type: "password", name: "password", autocomplete: "current-password" });
+  const show = h("input", { type: "checkbox", onchange: () => { pw.type = show.checked ? "text" : "password"; pw.focus(); } });
   const err = h("p", { class: "err" });
-  const btn = h("button", { class: "btn primary lg", style: "width:100%;justify-content:center" }, "Sign in");
-  const submit = async () => {
+  const btn = h("button", { class: "btn primary lg", type: "submit", style: "width:100%;justify-content:center" }, "Sign in");
+  const form = h("form", { onsubmit: async ev => {
+    ev.preventDefault();
     err.textContent = ""; btn.disabled = true;
     try { await api("POST", "/api/login", { password: pw.value }); boot(); }
     catch (e) { err.textContent = e.message; btn.disabled = false; pw.select(); }
-  };
-  btn.onclick = submit;
-  pw.onkeydown = e => e.key === "Enter" && submit();
+  } },
+    user,
+    h("label", { class: "field" }, h("span", null, "Password"), pw),
+    h("label", { class: "row small muted", style: "margin:-6px 0 12px;gap:6px;cursor:pointer" }, show, "Show password"),
+    err, btn);
   app.replaceChildren(h("div", { class: "center" }, h("div", { class: "card" }, brand(),
     h("h1", null, S.info.deviceName || "Cirrus"),
     h("p", { class: "lead" }, "Enter your password to open your files."),
-    h("label", { class: "field" }, h("span", null, "Password"), pw), err, btn)));
-  pw.focus();
+    form)));
+  setTimeout(() => pw.focus(), 60);
 }
 
 // ---------- app shell ----------
@@ -1046,6 +1054,7 @@ function renderDevice(c) {
   const page = h("div", { class: "page" });
   c.replaceChildren(page);
   let timer;
+  let logOpen = false, logPre = null;
   const draw = st => {
     const r = st.remote || {};
     const remoteOn = st.remoteEnabled;
@@ -1093,6 +1102,14 @@ function renderDevice(c) {
       }
     }
 
+    if (remoteOn && r.available) {
+      logPre = h("pre", { class: "mono small", style: "white-space:pre-wrap;max-height:260px;overflow:auto;margin:8px 0 0" }, (r.log || []).join("\n") || "(no messages yet)");
+      const det = h("details", { style: "margin-top:12px", ontoggle: () => { logOpen = det.open; } },
+        h("summary", { class: "muted small", style: "cursor:pointer" }, "Connection details"), logPre);
+      if (logOpen) det.open = true;
+      remotePanel.append(det);
+    }
+
     const lanPanel = h("div", { class: "panel" },
       h("h3", null, icon("wifi"), "On your home network"),
       h("p", { class: "desc" }, "Devices on the same Wi-Fi can open these addresses directly."),
@@ -1129,6 +1146,8 @@ function renderDevice(c) {
       const st = await api("GET", "/api/status");
       S.status = st;
       if (S.view !== "device" || !document.body.contains(page)) return clearInterval(timer);
+      // While the details are open, only refresh the log so it doesn't jump around.
+      if (logOpen && logPre && page.contains(logPre)) { logPre.textContent = ((st.remote || {}).log || []).join("\n"); return; }
       // Don't redraw while the user is typing.
       if (document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text" && page.contains(document.activeElement)) return;
       draw(st);
