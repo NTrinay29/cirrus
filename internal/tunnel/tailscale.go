@@ -14,11 +14,6 @@ import (
 	"sync"
 	"time"
 
-	// Makes the embedded node work when the binary runs as a plain
-	// executable inside an Android app (no Java interface getter needed):
-	// interface discovery, DNS without /etc/resolv.conf, and Android's
-	// system CA roots. Inert on other platforms.
-	_ "tailscale.com/feature/androidbin"
 	"tailscale.com/tsnet"
 )
 
