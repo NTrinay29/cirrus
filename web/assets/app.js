@@ -251,9 +251,13 @@ function renderSetup(step) {
         h("button", { class: "btn primary lg", onclick: () => { setupData.storageDir = dir.value.trim(); renderSetup(3); } }, "Continue")),
     ];
   } else if (step === 3) {
-    const pw = h("input", { class: "input", type: "password", autocomplete: "new-password", autofocus: true });
-    const pw2 = h("input", { class: "input", type: "password", autocomplete: "new-password" });
-    const btn = h("button", { class: "btn primary lg" }, "Create my cloud");
+    // A real <form> with a hidden username field, like the login page.
+    const user = h("input", { type: "text", name: "username", autocomplete: "username", tabindex: "-1", "aria-hidden": "true",
+      value: setupData.deviceName || "cirrus", style: "position:absolute;left:-9999px;width:1px;height:1px;opacity:0" });
+    const pw = h("input", { class: "input", type: "password", name: "new-password", autocomplete: "new-password" });
+    const pw2 = h("input", { class: "input", type: "password", name: "confirm-password", autocomplete: "new-password" });
+    const show = h("input", { type: "checkbox", onchange: () => { pw.type = pw2.type = show.checked ? "text" : "password"; } });
+    const btn = h("button", { class: "btn primary lg", type: "submit" }, "Create my cloud");
     const submit = async () => {
       err.textContent = "";
       if (pw.value.length < 8) return (err.textContent = "Use at least 8 characters.");
@@ -267,15 +271,17 @@ function renderSetup(step) {
         err.textContent = e.message; btn.disabled = false; btn.textContent = "Create my cloud";
       }
     };
-    btn.onclick = submit;
-    pw2.onkeydown = e => e.key === "Enter" && submit();
+    setTimeout(() => pw.focus(), 60);
     body = [
       h("h1", null, "Choose a password"),
       h("p", { class: "lead" }, "You'll use it to open your files from other devices. Make it strong; with a public link, it's what protects your files."),
-      h("label", { class: "field" }, h("span", null, "Password"), pw),
-      h("label", { class: "field" }, h("span", null, "Confirm password"), pw2),
-      err,
-      h("div", { class: "row between" }, h("button", { class: "btn ghost", onclick: () => renderSetup(2) }, "Back"), btn),
+      h("form", { onsubmit: ev => { ev.preventDefault(); submit(); } },
+        user,
+        h("label", { class: "field" }, h("span", null, "Password"), pw),
+        h("label", { class: "field" }, h("span", null, "Confirm password"), pw2),
+        h("label", { class: "row small muted", style: "margin:-6px 0 12px;gap:6px;cursor:pointer" }, show, "Show passwords"),
+        err,
+        h("div", { class: "row between" }, h("button", { class: "btn ghost", type: "button", onclick: () => renderSetup(2) }, "Back"), btn)),
     ];
   } else {
     body = [h("h1", null, "Access it from anywhere"), remoteWizard()];
