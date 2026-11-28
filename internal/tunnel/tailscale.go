@@ -4,6 +4,7 @@ package tunnel
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -324,8 +325,10 @@ func (m *Manager) startFunnel(ctx context.Context, srv *tsnet.Server) {
 	}
 	m.funnelLn = ln
 	m.status.PublicError, m.status.EnableURL = "", ""
+	m.status.CertError, m.status.CertOK = "", false
 	if len(domains) > 0 {
 		m.status.PublicURL = "https://" + domains[0]
+		go m.checkCert(srv, domains[0])
 	}
 	go func() {
 		err := http.Serve(ln, m.handler)
@@ -339,6 +342,52 @@ func (m *Manager) startFunnel(ctx context.Context, srv *tsnet.Server) {
 		}
 		m.mu.Unlock()
 	}()
+}
+
+// checkCert asks for the HTTPS certificate right away (instead of waiting for
+// the first visitor) and reports the exact reason if it fails, because a
+// failing certificate is what makes public links show a TLS "internal error".
+func (m *Manager) checkCert(srv *tsnet.Server, domain string) {
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return
+	}
+	for attempt := 1; attempt <= 4; attempt++ {
+		m.mu.Lock()
+		stale := m.srv != srv || !m.public
+		m.mu.Unlock()
+		if stale {
+			return
+		}
+		type result struct{ err error }
+		done := make(chan result, 1)
+		go func() {
+			_, err := lc.GetCertificate(&tls.ClientHelloInfo{ServerName: domain})
+			done <- result{err}
+		}()
+		var cerr error
+		select {
+		case r := <-done:
+			cerr = r.err
+		case <-time.After(150 * time.Second):
+			cerr = errors.New("timed out after 150 seconds waiting for the certificate")
+		}
+		m.mu.Lock()
+		if m.srv != srv {
+			m.mu.Unlock()
+			return
+		}
+		if cerr == nil {
+			m.status.CertOK, m.status.CertError = true, ""
+			m.mu.Unlock()
+			m.record("certificate for %s is ready", domain)
+			return
+		}
+		m.status.CertOK, m.status.CertError = false, cerr.Error()
+		m.mu.Unlock()
+		m.record("certificate error (attempt %d): %v", attempt, cerr)
+		time.Sleep(time.Duration(attempt) * 30 * time.Second)
+	}
 }
 
 func friendlyFunnelError(err error) string {

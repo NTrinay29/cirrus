@@ -1090,7 +1090,11 @@ function renderDevice(c) {
             h("div", null, h("b", null, "Public link"), h("div", { class: "muted small" }, "Works in any browser, on any network. Protected by your Cirrus password.")),
             publicSwitch));
         if (st.publicEnabled) {
-          if (r.publicURL) remotePanel.append(linkBox(r.publicURL, true));
+          if (r.publicURL) {
+            remotePanel.append(linkBox(r.publicURL, true));
+            if (r.certError) remotePanel.append(h("div", { class: "notice" }, h("b", null, "Secure certificate problem: "), r.certError));
+            else if (!r.certOK) remotePanel.append(h("p", { class: "muted row small" }, h("span", { class: "spinner sm" }), "Getting the HTTPS certificate… this can take a minute."));
+          }
           else if (r.publicError) remotePanel.append(h("div", { class: "notice" }, r.publicError, " ",
             r.enableURL ? h("a", { href: r.enableURL, target: "_blank", rel: "noopener" }, "Turn it on here") : "Enable HTTPS and Funnel in the Tailscale admin console", "."));
           else remotePanel.append(h("p", { class: "muted row small" }, h("span", { class: "spinner sm" }), "Setting up your public link…"));

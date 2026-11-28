@@ -40,6 +40,11 @@ type Status struct {
 	// Log holds the most recent connection log lines, so a stuck
 	// connection can be diagnosed from the UI without a debugger.
 	Log []string `json:"log,omitempty"`
+	// CertError is the reason the HTTPS certificate for the public link
+	// could not be obtained (empty while pending or after success).
+	CertError string `json:"certError,omitempty"`
+	// CertOK is true once the certificate was obtained successfully.
+	CertOK bool `json:"certOK,omitempty"`
 	// Notable holds recent log lines that mention certificates, HTTPS,
 	// Funnel or errors, kept longer than Log so they are not pushed out
 	// by routine chatter.
