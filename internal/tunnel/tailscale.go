@@ -5,6 +5,7 @@ package tunnel
 import (
 	"context"
 	"crypto/tls"
+	"log"
 	"errors"
 	"fmt"
 	"net"
@@ -285,7 +286,7 @@ func (m *Manager) tick(ctx context.Context, srv *tsnet.Server) {
 			m.mu.Lock()
 			if m.srv == srv {
 				m.tailLn = ln
-				go http.Serve(ln, m.handler)
+				go m.serve(ln)
 			} else {
 				ln.Close()
 			}
@@ -331,7 +332,7 @@ func (m *Manager) startFunnel(ctx context.Context, srv *tsnet.Server) {
 		go m.checkCert(srv, domains[0])
 	}
 	go func() {
-		err := http.Serve(ln, m.handler)
+		err := m.serve(ln)
 		if err != nil && !errors.Is(err, net.ErrClosed) {
 			m.logf("funnel serve: %v", err)
 		}
@@ -388,6 +389,20 @@ func (m *Manager) checkCert(srv *tsnet.Server, domain string) {
 		m.record("certificate error (attempt %d): %v", attempt, cerr)
 		time.Sleep(time.Duration(attempt) * 30 * time.Second)
 	}
+}
+
+// recordWriter feeds net/http's error log (which includes failed TLS
+// handshakes from visitors, with the exact reason) into the diagnostics.
+type recordWriter struct{ m *Manager }
+
+func (w recordWriter) Write(p []byte) (int, error) {
+	w.m.record("http: %s", strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+func (m *Manager) serve(ln net.Listener) error {
+	srv := &http.Server{Handler: m.handler, ErrorLog: log.New(recordWriter{m}, "", 0)}
+	return srv.Serve(ln)
 }
 
 func friendlyFunnelError(err error) string {
