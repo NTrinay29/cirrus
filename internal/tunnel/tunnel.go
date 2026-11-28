@@ -40,6 +40,10 @@ type Status struct {
 	// Log holds the most recent connection log lines, so a stuck
 	// connection can be diagnosed from the UI without a debugger.
 	Log []string `json:"log,omitempty"`
+	// Notable holds recent log lines that mention certificates, HTTPS,
+	// Funnel or errors, kept longer than Log so they are not pushed out
+	// by routine chatter.
+	Notable []string `json:"notable,omitempty"`
 }
 
 // SanitizeHostname turns a friendly device name into a DNS-safe label.

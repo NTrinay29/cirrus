@@ -36,8 +36,9 @@ type Manager struct {
 
 	loginTried time.Time // last StartLoginInteractive attempt
 
-	logMu sync.Mutex // separate from mu: tsnet logs while Start holds mu
-	logs  []string
+	logMu   sync.Mutex // separate from mu: tsnet logs while Start holds mu
+	logs    []string
+	notable []string
 }
 
 const maxLogLines = 60
@@ -53,13 +54,23 @@ func (m *Manager) record(format string, args ...any) {
 	if len(m.logs) > maxLogLines {
 		m.logs = m.logs[len(m.logs)-maxLogLines:]
 	}
+	low := strings.ToLower(line)
+	for _, k := range []string{"cert", "acme", "funnel", "https", "tls", "serve", "listen", "error", "fail", "denied", "refused", "timeout", "deadline"} {
+		if strings.Contains(low, k) {
+			m.notable = append(m.notable, line)
+			if len(m.notable) > 80 {
+				m.notable = m.notable[len(m.notable)-80:]
+			}
+			break
+		}
+	}
 	m.logMu.Unlock()
 }
 
-func (m *Manager) logTail() []string {
+func (m *Manager) logTail() (recent, notable []string) {
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
-	return append([]string(nil), m.logs...)
+	return append([]string(nil), m.logs...), append([]string(nil), m.notable...)
 }
 
 // New prepares (but does not start) a manager.
@@ -184,7 +195,7 @@ func (m *Manager) Status() Status {
 	if s.State == "" && s.Running {
 		s.State = "Starting"
 	}
-	s.Log = m.logTail()
+	s.Log, s.Notable = m.logTail()
 	return s
 }
 

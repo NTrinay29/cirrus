@@ -1050,6 +1050,11 @@ async function renderTrash(c) {
 }
 
 // ---------- device page ----------
+function logText(r) {
+  const n = (r.notable || []).slice(-30), l = r.log || [];
+  if (!n.length && !l.length) return "(no messages yet)";
+  return "== Certificates, HTTPS and errors ==\n" + (n.join("\n") || "(none)") + "\n\n== Recent activity ==\n" + l.slice(-30).join("\n");
+}
 function renderDevice(c) {
   const page = h("div", { class: "page" });
   c.replaceChildren(page);
@@ -1103,7 +1108,7 @@ function renderDevice(c) {
     }
 
     if (remoteOn && r.available) {
-      logPre = h("pre", { class: "mono small", style: "white-space:pre-wrap;max-height:260px;overflow:auto;margin:8px 0 0" }, (r.log || []).join("\n") || "(no messages yet)");
+      logPre = h("pre", { class: "mono small", style: "white-space:pre-wrap;max-height:260px;overflow:auto;margin:8px 0 0" }, logText(r));
       const det = h("details", { style: "margin-top:12px", ontoggle: () => { logOpen = det.open; } },
         h("summary", { class: "muted small", style: "cursor:pointer" }, "Connection details"), logPre);
       if (logOpen) det.open = true;
@@ -1147,7 +1152,7 @@ function renderDevice(c) {
       S.status = st;
       if (S.view !== "device" || !document.body.contains(page)) return clearInterval(timer);
       // While the details are open, only refresh the log so it doesn't jump around.
-      if (logOpen && logPre && page.contains(logPre)) { logPre.textContent = ((st.remote || {}).log || []).join("\n"); return; }
+      if (logOpen && logPre && page.contains(logPre)) { logPre.textContent = logText(st.remote || {}); return; }
       // Don't redraw while the user is typing.
       if (document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text" && page.contains(document.activeElement)) return;
       draw(st);
