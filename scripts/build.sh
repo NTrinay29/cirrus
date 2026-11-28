@@ -46,6 +46,33 @@ done
 build linux amd64 cirrus-linux-amd64
 build linux arm64 cirrus-linux-arm64
 
+# Tailscale compiles its HTTPS-certificate LocalAPI handler out of Android
+# builds, so public (Funnel) links fail with "404 page not found". Patch a
+# private copy of the module so the handler is included on Android.
+patch_tailscale_certs() {
+  local src dst f found=0
+  src="$(go list -m -f '{{.Dir}}' tailscale.com)"
+  dst="$PWD/.build/tailscale"
+  rm -rf "$dst"; mkdir -p "$PWD/.build"
+  cp -R "$src" "$dst"; chmod -R u+w "$dst"
+  while IFS= read -r f; do
+    found=1
+    echo "  patching ${f#$dst/}"
+    echo "    before: $(grep -m1 '^//go:build' "$f" || echo '(no build line)')"
+    sed -E -i \
+      -e '/^\/\/go:build/ s/ && !android//' \
+      -e '/^\/\/go:build/ s/!android && //' \
+      -e '/^\/\/go:build/ s/ \|\| android//' \
+      -e '/^\/\/go:build/ s/android \|\| //' "$f"
+    echo "    after:  $(grep -m1 '^//go:build' "$f" || echo '(no build line)')"
+  done < <(grep -rlE 'func \(h \*Handler\) serveCert\b' "$dst/ipn/localapi" || true)
+  if [[ $found == 1 ]]; then
+    go mod edit -replace "tailscale.com=$dst"
+  else
+    echo "! Could not find Tailscale's certificate handler to patch; building unpatched."
+  fi
+}
+
 # Android: standalone executables, bundled into the APK as libcirrus.so.
 # With Tailscale they must be real GOOS=android builds (cgo + the NDK) so
 # the embedded node can find the network and DNS inside an Android app.
@@ -54,6 +81,7 @@ NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
 NDKBIN="${NDK:+$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin}"
 API=24
 if [[ "${NOTAILSCALE:-}" != "1" && -n "$NDKBIN" && -x "$NDKBIN/aarch64-linux-android${API}-clang" ]]; then
+  patch_tailscale_certs
   build android arm64 android-libs/arm64-v8a/libcirrus.so CGO_ENABLED=1 CC="$NDKBIN/aarch64-linux-android${API}-clang"
   build android arm   android-libs/armeabi-v7a/libcirrus.so GOARM=7 CGO_ENABLED=1 CC="$NDKBIN/armv7a-linux-androideabi${API}-clang"
   build android amd64 android-libs/x86_64/libcirrus.so CGO_ENABLED=1 CC="$NDKBIN/x86_64-linux-android${API}-clang"
